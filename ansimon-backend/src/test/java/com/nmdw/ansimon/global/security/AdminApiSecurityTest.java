@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 
 import javax.crypto.spec.SecretKeySpec;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 
@@ -124,6 +125,24 @@ class AdminApiSecurityTest {
     void internalKeyDoesNotOpenAdminApi() throws Exception {
         mockMvc.perform(get("/api/v1/probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + INTERNAL_KEY))
                 .andExpect(status().isUnauthorized());
+    }
+
+    /**
+     * 관리자 토큰을 들고 주소를 비틀어 /api 체인으로 들어간 뒤 /internal 컨트롤러에 닿으려는 요청을 막는지 확인합니다.
+     * 보안 매처와 컨트롤러 매핑이 경로를 다르게 해석하면 체인을 우회할 수 있으므로,
+     * Spring Security 방화벽(StrictHttpFirewall)이 컨트롤러에 닿기 전에 400으로 거절해야 합니다.
+     */
+    @Test
+    void rejectsPathManipulationThatTriesToEscapeTheAdminChain() throws Exception {
+        String token = token(jwtEncoder, "ansimon-backend", Instant.now().plusSeconds(600));
+
+        for (String path : new String[]{
+                "/api/v1/../../internal/v1/probe",          // 점 세그먼트
+                "/api/v1/%2e%2e/%2e%2e/internal/v1/probe",  // 인코딩된 점
+                "/api%2F..%2Finternal/v1/probe"}) {         // 인코딩된 슬래시
+            mockMvc.perform(post(URI.create(path)).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isBadRequest());
+        }
     }
 
     @Test
