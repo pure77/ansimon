@@ -737,6 +737,40 @@ async def _():
     assert [jid for jid, _ in started] == [9001, 9002, 9003, 9004], started
 
 
+@t("전화 모듈: 출처 검사(urlsplit)를 통과한 callback_url 은 실제 전송(aiohttp·yarl)도 같은 호스트·포트로 간다")
+def _():
+    from yarl import URL
+    vs = _voice_server()
+    allowed = {vs._origin("http://localhost:7000")}
+    must_deny = (
+        "https://evil.example/steal",
+        "http://localhost:7000.evil.example",      # 접미사 붙이기
+        "http://localhost:7000@evil.example",      # userinfo 위장 — yarl 은 evil.example 로 보낸다
+        "http://localhost:7001",                   # 포트 다름
+        "http://evil.example\\@localhost:7000",    # 백슬래시를 / 로 읽는 파서 노림
+        "http://localhost:7000\\@evil.example",
+        "http://user@localhost:7000",              # userinfo 는 목적지가 같아도 거절(엄격한 쪽)
+        "http://localhost:07000",                  # 표기만 다른 포트도 거절(엄격한 쪽)
+    )
+    may_pass = (
+        "http://localhost:7000/ok",
+        "http://localhost:7000#@evil.example",     # # 뒤는 fragment
+        "http://localhost:7000?@evil.example",     # ? 뒤는 query
+        "http://LOCALHOST:7000",
+        " http://localhost:7000",
+    )
+    for cb in must_deny:
+        assert vs._origin(cb) not in allowed, f"통과하면 안 된다: {cb!r}"
+    for cb in may_pass:
+        assert vs._origin(cb) in allowed, f"허용 출처인데 막혔다: {cb!r}"
+    # 핵심 불변식: 검사가 통과시킨 주소는 전송 쪽 파서도 반드시 허용된 host:port 로 해석한다.
+    for cb in must_deny + may_pass:
+        if vs._origin(cb) not in allowed:
+            continue
+        u = URL(cb.strip())                        # report.py 는 aiohttp 로 보내고, aiohttp 는 yarl 로 읽는다
+        assert (u.scheme, u.host, u.port) == ("http", "localhost", 7000), (cb, str(u))
+
+
 RAG_KEY = "rag-key-00000000000000000000000000000000"
 
 
